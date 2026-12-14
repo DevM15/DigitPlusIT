@@ -1,1 +1,21 @@
-*.csv
+# Private input datasets
+data/*.csv
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+
+# Node
+node_modules/
+
+# Next.js
+console/.next/
+console/out/
+
+# Environment variables
+.env
+.env.*
+
+# OS
+.DS_Store
