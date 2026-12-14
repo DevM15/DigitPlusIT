@@ -3,12 +3,14 @@
 import csv
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from pipeline.detect import (
+    build_heatmap,
     classify_incidents,
     detect_down_streaks,
+    detect_sleeping_cells,
     load_maintenance_windows,
     merge_site_incidents,
 )
@@ -148,6 +150,57 @@ class TestDetection(unittest.TestCase):
             self.assertIsNone(classified[1]["ticket"])
             self.assertFalse(classified[2]["planned"])
             self.assertFalse(classified[3]["planned"])
+
+    def test_sleeping_cell_6_slots_vs_5_slots_and_exact_5_percent(self):
+        base = datetime(2026, 12, 7, 0, 0, tzinfo=timezone.utc)
+        readings = []
+        # Populate Day 1 (slots 0..20) and Day 2 (slots 288..308)
+        for i in range(20):
+            ts1 = (base + timedelta(minutes=i * 5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            readings.append({"ts": ts1, "volume": 10_000_000, "avail_sec": 300})
+        for i in range(20):
+            ts2 = (base + timedelta(minutes=(288 + i) * 5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            # Slots 2..7 (6 slots): 200_000 (2% < 5%) -> sleeping!
+            # Slot 10..14 (5 slots): 200_000 (5 slots < 6) -> NOT sleeping
+            # Slot 16: 500_000 (exact 5%) -> NOT sleeping
+            if 2 <= i <= 7 or 10 <= i <= 14:
+                vol = 200_000
+            elif i == 16:
+                vol = 500_000
+            else:
+                vol = 10_000_000
+            readings.append({"ts": ts2, "volume": vol, "avail_sec": 300})
+
+        seqs, slots_by_cell = detect_sleeping_cells({"MH1-1": readings}, {"MH1-1": None})
+        self.assertEqual(len(seqs), 1)
+        self.assertEqual(seqs[0]["duration_minutes"], 30)
+        self.assertEqual(seqs[0]["start"], "2026-12-08T00:10:00Z")
+        self.assertEqual(seqs[0]["end"], "2026-12-08T00:40:00Z")
+
+        heatmap = build_heatmap({"MH1-1": readings}, {"MH1-1": None}, slots_by_cell)
+        self.assertEqual(len(heatmap["MH1-1"]), 576)
+        self.assertEqual(heatmap["MH1-1"][290:296], "444444")
+
+    def test_sleeping_exclusions_outage_gap_decomm_baseline(self):
+        base = datetime(2026, 12, 7, 0, 0, tzinfo=timezone.utc)
+        readings = []
+        for i in range(15):
+            ts1 = (base + timedelta(minutes=i * 5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            readings.append({"ts": ts1, "volume": 10_000_000, "avail_sec": 300})
+        for i in range(15):
+            if i == 5:
+                continue  # Missing Day 2 slot 5 breaks sequence & excludes slot 6
+            ts2 = (base + timedelta(minutes=(288 + i) * 5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            avail = 0 if i == 10 else 300
+            readings.append({"ts": ts2, "volume": 100_000, "avail_sec": avail})
+
+        seqs, _ = detect_sleeping_cells({"MH1-1": readings}, {"MH1-1": None})
+        self.assertEqual(seqs, [])
+
+        # Decommissioned cell excluded
+        decomm_ts = base + timedelta(hours=24)
+        seqs_decomm, _ = detect_sleeping_cells({"MH1-1": readings}, {"MH1-1": decomm_ts})
+        self.assertEqual(seqs_decomm, [])
 
 
 if __name__ == "__main__":

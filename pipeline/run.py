@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Dict
 
 from pipeline.config import BYTES_PER_GB, DEFAULT_WORKERS, QUEUE_MAXSIZE
-from pipeline.detect import detect_and_export_incidents
+from pipeline.detect import detect_and_export_incidents, detect_and_export_sleeping
 from pipeline.reader import stream_kpi_csv
 from pipeline.worker import worker_main
 
@@ -121,6 +121,13 @@ def run_pipeline(data_dir: Path, workers: int) -> Dict[str, object]:
         output_path=Path("console/public/data/incidents.json"),
     )
 
+    sleeping_sequences = detect_and_export_sleeping(
+        cell_readings=cell_readings,
+        cells_csv=data_dir / "cells.csv",
+        sleeping_output_path=Path("console/public/data/sleeping.json"),
+        heatmap_output_path=Path("console/public/data/heatmap.json"),
+    )
+
     return {
         "workers": workers,
         "rows_read": rows_read,
@@ -137,6 +144,7 @@ def run_pipeline(data_dir: Path, workers: int) -> Dict[str, object]:
         "cell_readings": cell_readings,
         "streak_count": streak_count,
         "incidents": incidents,
+        "sleeping_sequences": sleeping_sequences,
     }
 
 
