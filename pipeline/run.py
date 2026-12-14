@@ -2,8 +2,10 @@
 
 import argparse
 import csv
+import json
 import multiprocessing
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict
 
@@ -127,6 +129,33 @@ def run_pipeline(data_dir: Path, workers: int) -> Dict[str, object]:
         sleeping_output_path=Path("console/public/data/sleeping.json"),
         heatmap_output_path=Path("console/public/data/heatmap.json"),
     )
+
+    planned_count = sum(1 for inc in incidents if inc["planned"])
+    unplanned_count = len(incidents) - planned_count
+    sleeping_suspect_cells = len({s["cell_id"] for s in sleeping_sequences})
+    all_ts = [r["ts"] for rs in cell_readings.values() for r in rs]
+    dataset_start = min(all_ts) if all_ts else None
+    dataset_end = max(all_ts) if all_ts else None
+
+    summary_payload = {
+        "rows_read": rows_read,
+        "clean_readings": clean_readings,
+        "duplicates_removed": duplicates_removed,
+        "invalid_rows": invalid_rows,
+        "total_traffic_gb": round(total_gb, 2),
+        "mean_prb": round(mean_prb, 2),
+        "total_incidents": len(incidents),
+        "planned_incidents": planned_count,
+        "unplanned_incidents": unplanned_count,
+        "sleeping_suspects": sleeping_suspect_cells,
+        "dataset_start": dataset_start,
+        "dataset_end": dataset_end,
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    summary_path = Path("console/public/data/summary.json")
+    summary_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(summary_path, mode="w", encoding="utf-8") as f:
+        json.dump(summary_payload, f, indent=2)
 
     return {
         "workers": workers,
