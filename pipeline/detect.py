@@ -24,8 +24,9 @@ INTERVAL_STEP = timedelta(minutes=5)
 
 def detect_down_streaks(
     cell_readings: Dict[str, List[Dict[str, Any]]],
+    min_down: int = 2,
 ) -> List[Dict[str, Any]]:
-    """R4: Detect qualifying down streaks (>= 2 consecutive 5-min intervals with avail_sec == 0)."""
+    """R4: Detect qualifying down streaks (>= min_down consecutive 5-min intervals with avail_sec == 0)."""
     streaks: List[Dict[str, Any]] = []
 
     for cell_id in sorted(cell_readings.keys()):
@@ -43,7 +44,7 @@ def detect_down_streaks(
                     streak_last = ts_dt
                     streak_count += 1
                 else:
-                    if streak_count >= 2 and streak_start is not None and streak_last is not None:
+                    if streak_count >= min_down and streak_start is not None and streak_last is not None:
                         streaks.append(
                             {
                                 "site_id": site_id,
@@ -56,7 +57,7 @@ def detect_down_streaks(
                     streak_last = ts_dt
                     streak_count = 1
             else:
-                if streak_count >= 2 and streak_start is not None and streak_last is not None:
+                if streak_count >= min_down and streak_start is not None and streak_last is not None:
                     streaks.append(
                         {
                             "site_id": site_id,
@@ -69,7 +70,7 @@ def detect_down_streaks(
                 streak_last = None
                 streak_count = 0
 
-        if streak_count >= 2 and streak_start is not None and streak_last is not None:
+        if streak_count >= min_down and streak_start is not None and streak_last is not None:
             streaks.append(
                 {
                     "site_id": site_id,
@@ -190,9 +191,10 @@ def detect_and_export_incidents(
     cell_readings: Dict[str, List[Dict[str, Any]]],
     maintenance_csv: Path,
     output_path: Path,
+    min_down: int = 2,
 ) -> Tuple[int, List[Dict[str, Any]]]:
     """Run R4-R6 and write incidents.json. Returns (streak_count, classified_incidents)."""
-    streaks = detect_down_streaks(cell_readings)
+    streaks = detect_down_streaks(cell_readings, min_down=min_down)
     merged = merge_site_incidents(streaks)
     windows = load_maintenance_windows(maintenance_csv)
     classified = classify_incidents(merged, windows)

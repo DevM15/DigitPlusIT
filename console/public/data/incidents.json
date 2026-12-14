@@ -23,16 +23,6 @@
     "ticket": null
   },
   {
-    "site_id": "MH2611",
-    "cells": [
-      "MH2611-1"
-    ],
-    "start": "2026-12-07T04:25:00Z",
-    "end": "2026-12-07T04:35:00Z",
-    "planned": false,
-    "ticket": null
-  },
-  {
     "site_id": "MH7239",
     "cells": [
       "MH7239-3"
@@ -111,16 +101,6 @@
     "ticket": "CHG-89350"
   },
   {
-    "site_id": "MH4624",
-    "cells": [
-      "MH4624-1"
-    ],
-    "start": "2026-12-07T22:25:00Z",
-    "end": "2026-12-07T22:35:00Z",
-    "planned": false,
-    "ticket": null
-  },
-  {
     "site_id": "MH2422",
     "cells": [
       "MH2422-1"
@@ -143,12 +123,14 @@
     "ticket": null
   },
   {
-    "site_id": "MH7148",
+    "site_id": "MH2838",
     "cells": [
-      "MH7148-1"
+      "MH2838-1",
+      "MH2838-2",
+      "MH2838-3"
     ],
-    "start": "2026-12-08T08:10:00Z",
-    "end": "2026-12-08T08:20:00Z",
+    "start": "2026-12-08T11:10:00Z",
+    "end": "2026-12-08T11:40:00Z",
     "planned": false,
     "ticket": null
   },
@@ -159,16 +141,6 @@
     ],
     "start": "2026-12-08T14:50:00Z",
     "end": "2026-12-08T15:15:00Z",
-    "planned": false,
-    "ticket": null
-  },
-  {
-    "site_id": "MH5870",
-    "cells": [
-      "MH5870-2"
-    ],
-    "start": "2026-12-08T17:40:00Z",
-    "end": "2026-12-08T17:50:00Z",
     "planned": false,
     "ticket": null
   },

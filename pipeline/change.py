@@ -2,14 +2,21 @@
 
 import argparse
 import csv
+import json
 import os
+import shutil
 import sqlite3
 import tempfile
 import time
+from collections import defaultdict
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
+from pipeline.config import BYTES_PER_GB
+from pipeline.detect import detect_and_export_incidents, detect_and_export_sleeping
 from pipeline.reader import extract_site_id
+from pipeline.run import load_vendor_map, positive_int
 from pipeline.utils.timestamps import parse_utc_ts
 
 EXPECTED_ROW_COUNT = 273046
@@ -284,6 +291,146 @@ def apply_late_data(data_dir: Path, late_csv: Path) -> int:
     return 0 if (dup_pass and r1_pass) else 1
 
 
+def _atomic_write_json(path: Path, payload: Any) -> None:
+    """Write JSON atomically via a temporary file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_str = tempfile.mkstemp(prefix=path.stem, suffix=".tmp", dir=str(path.parent))
+    os.close(fd)
+    tmp_path = Path(tmp_str)
+    try:
+        with open(tmp_path, mode="w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
+        os.replace(tmp_path, path)
+    except Exception:
+        if tmp_path.exists():
+            tmp_path.unlink()
+        raise
+
+
+def recompute_from_state(data_dir: Path, min_down: int) -> int:
+    """Recompute all metrics, incidents, sleeping cells, and heatmap from data/state.db."""
+    state_db = data_dir / "state.db"
+    if not state_db.exists():
+        print(f"Error: State database not found at {state_db}.")
+        return 1
+
+    vendor_map = load_vendor_map(data_dir / "cells.csv")
+    cell_readings: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+
+    total_traffic_bytes = 0
+    prb_sum = 0.0
+    prb_count = 0
+    clean_readings = 0
+
+    conn = sqlite3.connect(str(state_db))
+    try:
+        cursor = conn.execute(
+            "SELECT cell_id, ts, dl_bytes_total, avail_sec, prb_util "
+            "FROM readings ORDER BY cell_id ASC, ts ASC;"
+        )
+        curr_cell: Optional[str] = None
+        prev_counter: Optional[int] = None
+
+        for cell_id, ts_iso, dl_bytes, avail_sec, prb_val in cursor:
+            clean_readings += 1
+            if cell_id != curr_cell:
+                curr_cell = cell_id
+                prev_counter = None
+
+            if prev_counter is None:
+                volume = 0
+            elif dl_bytes < prev_counter:
+                volume = dl_bytes
+            else:
+                volume = dl_bytes - prev_counter
+            prev_counter = dl_bytes
+            total_traffic_bytes += volume
+
+            if prb_val is not None:
+                val = float(prb_val)
+                if vendor_map.get(cell_id, "") == "CHARLIE":
+                    val *= 100.0
+                prb_sum += val
+                prb_count += 1
+
+            cell_readings[cell_id].append(
+                {
+                    "ts": ts_iso,
+                    "volume": volume,
+                    "avail_sec": avail_sec,
+                }
+            )
+    finally:
+        conn.close()
+
+    console_dir = Path("console/public/data")
+    results_dir = Path("results/after")
+    results_dir.mkdir(parents=True, exist_ok=True)
+
+    _, incidents = detect_and_export_incidents(
+        cell_readings=cell_readings,
+        maintenance_csv=data_dir / "maintenance.csv",
+        output_path=console_dir / "incidents.json",
+        min_down=min_down,
+    )
+
+    sleeping_sequences = detect_and_export_sleeping(
+        cell_readings=cell_readings,
+        cells_csv=data_dir / "cells.csv",
+        sleeping_output_path=console_dir / "sleeping.json",
+        heatmap_output_path=console_dir / "heatmap.json",
+    )
+
+    total_gb = total_traffic_bytes / BYTES_PER_GB
+    mean_prb = prb_sum / prb_count if prb_count else 0.0
+    planned_count = sum(1 for inc in incidents if inc["planned"])
+    unplanned_count = len(incidents) - planned_count
+    sleeping_suspects = len({s["cell_id"] for s in sleeping_sequences})
+
+    all_ts = [r["ts"] for rs in cell_readings.values() for r in rs]
+    summary_payload = {
+        "rows_read": clean_readings,
+        "clean_readings": clean_readings,
+        "duplicates_removed": 0,
+        "invalid_rows": 0,
+        "total_traffic_gb": round(total_gb, 2),
+        "mean_prb": round(mean_prb, 2),
+        "total_incidents": len(incidents),
+        "planned_incidents": planned_count,
+        "unplanned_incidents": unplanned_count,
+        "sleeping_suspects": sleeping_suspects,
+        "dataset_start": min(all_ts) if all_ts else None,
+        "dataset_end": max(all_ts) if all_ts else None,
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    _atomic_write_json(console_dir / "summary.json", summary_payload)
+
+    for fname in ("summary.json", "incidents.json", "heatmap.json", "sleeping.json"):
+        shutil.copyfile(console_dir / fname, results_dir / fname)
+
+    print("RECOMPUTATION SUMMARY")
+    print("---------------------")
+    print(f"Source:                 {state_db}")
+    print("Original CSV reread:    NO")
+    print("Late CSV reread:        NO")
+    print()
+    print(f"Total traffic:          {total_gb:.2f} GB")
+    print(f"Mean PRB:               {mean_prb:.2f} %")
+    print(f"Total incidents:        {len(incidents)}")
+    print(f"Planned incidents:      {planned_count}")
+    print(f"Unplanned incidents:    {unplanned_count}")
+    print(f"Sleeping suspects:      {sleeping_suspects}")
+    print()
+    print(f"Incident threshold:     {min_down} intervals")
+    print()
+    print("summary.json:           WRITTEN")
+    print("incidents.json:         WRITTEN")
+    print("heatmap.json:           WRITTEN")
+    print("sleeping.json:          WRITTEN")
+
+    return 0
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Persistent SQLite state manager.")
     parser.add_argument(
@@ -296,6 +443,17 @@ def parse_args(argv=None):
         type=Path,
         default=None,
         help="Apply a late KPI CSV file to data/state.db.",
+    )
+    parser.add_argument(
+        "--recompute",
+        action="store_true",
+        help="Recompute all metrics and JSON outputs from data/state.db.",
+    )
+    parser.add_argument(
+        "--min-down",
+        type=positive_int,
+        default=3,
+        help="Minimum consecutive down intervals for an incident (default: 3).",
     )
     parser.add_argument(
         "--data",
@@ -312,7 +470,9 @@ def main(argv=None) -> int:
         return build_state(args.data)
     if args.apply is not None:
         return apply_late_data(args.data, args.apply)
-    print("No action specified. Use --build-state or --apply <csv>.")
+    if args.recompute:
+        return recompute_from_state(args.data, args.min_down)
+    print("No action specified. Use --build-state, --apply <csv>, or --recompute.")
     return 1
 
 

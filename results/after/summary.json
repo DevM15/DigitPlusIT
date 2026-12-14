@@ -1,0 +1,15 @@
+{
+  "rows_read": 273112,
+  "clean_readings": 273112,
+  "duplicates_removed": 0,
+  "invalid_rows": 0,
+  "total_traffic_gb": 66295.18,
+  "mean_prb": 42.07,
+  "total_incidents": 18,
+  "planned_incidents": 6,
+  "unplanned_incidents": 12,
+  "sleeping_suspects": 6,
+  "dataset_start": "2026-12-07T00:00:00Z",
+  "dataset_end": "2026-12-08T23:55:00Z",
+  "generated_at": "2026-12-14T07:29:31Z"
+}
