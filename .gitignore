@@ -1,21 +1,26 @@
-# Private input datasets
-data/*.csv
+# Input datasets
+*.csv
+
+# SQLite databases
+*.db
+*.sqlite
+*.sqlite3
 
 # Python
-.venv/
 __pycache__/
 *.py[cod]
+.venv/
+venv/
 
-# Node
+# Node.js / Next.js
 node_modules/
+.next/
+out/
 
-# Next.js
-console/.next/
-console/out/
-
-# Environment variables
+# Environment files
 .env
 .env.*
+!.env.example
 
 # OS
 .DS_Store
