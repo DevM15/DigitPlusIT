@@ -331,6 +331,19 @@ All other four dictionary claims (`ingest_seq` increasing, UTC/IST timestamps, `
 **Implementation impact:**
 When normalizing `prb_util` to a `[0, 100]` percentage in the pipeline, multiply **CHARLIE** readings by `100` (not BRAVO). Do not apply a `100x` conversion to ALPHA or BRAVO.
 
+### Persistent State Database
+
+`data/state.db` is a persistent SQLite database storing the winning KPI reading per `(cell_id, ts)` from `data/kpi_5min.csv`.
+
+- **Primary key:** `(cell_id, ts)`
+- **Conflict resolution:** Highest numeric `ingest_seq` wins (`WHERE excluded.ingest_seq > readings.ingest_seq`).
+- **Build command:**
+  ```bash
+  python pipeline/change.py --build-state
+  ```
+- **Expected row count:** `273046`
+- **Purpose:** The original feed (`data/kpi_5min.csv`) is read once to construct `data/state.db` so subsequent late-data updates can use the saved state without rereading the original feed.
+
 ## 11. Performance results
 
 Run the pipeline with one and four workers on the same machine and
