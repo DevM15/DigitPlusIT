@@ -4,16 +4,16 @@ import { useMemo, useState } from "react";
 import { ArrowUpDown, ChevronDown, ChevronRight, Search } from "lucide-react";
 import { formatDurationMinutes, formatUtcTimestamp, getDurationMinutes } from "@/lib/formatters";
 
-export default function IncidentTable({ incidents }) {
+export default function IncidentTable({ incidents, onSelectCell, globalSearch = "" }) {
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
-  const [sortBy, setSortBy] = useState("start");
-  const [sortDir, setSortDir] = useState("asc");
+  const [sortBy, setSortBy] = useState("default");
+  const [sortDir, setSortDir] = useState("desc");
   const [expandedIdx, setExpandedIdx] = useState(null);
 
   const filtered = useMemo(() => {
     if (!Array.isArray(incidents)) return [];
-    const q = search.trim().toLowerCase();
+    const q = (search || globalSearch).trim().toLowerCase();
     return incidents
       .filter((inc) => {
         if (filter === "planned" && !inc.planned) return false;
@@ -26,13 +26,19 @@ export default function IncidentTable({ incidents }) {
         );
       })
       .sort((a, b) => {
+        if (sortBy === "default") {
+          if (a.planned !== b.planned) return a.planned ? 1 : -1;
+          const durDiff = getDurationMinutes(b.start, b.end) - getDurationMinutes(a.start, a.end);
+          if (durDiff !== 0) return durDiff;
+          return new Date(a.start) - new Date(b.start);
+        }
         const cmp =
           sortBy === "duration"
             ? getDurationMinutes(a.start, a.end) - getDurationMinutes(b.start, b.end)
             : new Date(a.start) - new Date(b.start);
         return sortDir === "asc" ? cmp : -cmp;
       });
-  }, [incidents, filter, search, sortBy, sortDir]);
+  }, [incidents, filter, search, globalSearch, sortBy, sortDir]);
 
   const toggleSort = (field) => {
     if (sortBy === field) {
@@ -44,11 +50,11 @@ export default function IncidentTable({ incidents }) {
   };
 
   return (
-    <section className="rounded border border-slate-200 bg-white">
-      <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+    <section id="incidents" className="flex h-full flex-col rounded-[12px] border border-[#e6e3dc] bg-white">
+      <div className="flex flex-col gap-3 border-b border-[#e6e3dc] px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-base font-semibold text-slate-900">Site Incidents</h2>
-          <p className="text-xs text-slate-500">
+          <h2 className="font-serif-editorial text-lg font-normal text-[#1f2430]">Incidents</h2>
+          <p className="text-xs text-[#6b7180]">
             Showing {filtered.length} of {incidents?.length ?? 0} incidents
           </p>
         </div>
@@ -90,7 +96,7 @@ export default function IncidentTable({ incidents }) {
           No incidents match the current filter.
         </div>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="flex-1 min-h-0 overflow-auto">
           <table className="w-full border-collapse text-left text-xs">
             <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-600">
               <tr>
@@ -128,7 +134,12 @@ export default function IncidentTable({ incidents }) {
                     key={`${inc.site_id}-${inc.start}-${idx}`}
                     inc={inc}
                     isOpen={isOpen}
-                    onToggle={() => setExpandedIdx(isOpen ? null : idx)}
+                    onToggle={() => {
+                      setExpandedIdx(isOpen ? null : idx);
+                      if (!isOpen && inc.cells?.length) {
+                        onSelectCell?.(inc.cells[0]);
+                      }
+                    }}
                   />
                 );
               })}

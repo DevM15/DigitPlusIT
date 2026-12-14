@@ -15,14 +15,19 @@ export default function CellHeatmap({
   selectedCell,
   onSelectCell,
 }) {
+  const headerCanvasRef = useRef(null);
   const canvasRef = useRef(null);
+  const scrollRef = useRef(null);
   const [zoom, setZoom] = useState(1);
+  const [onlyProblem, setOnlyProblem] = useState(false);
   const [hoverInfo, setHoverInfo] = useState(null);
 
   const entries = useMemo(() => {
     if (!heatmap || typeof heatmap !== "object") return [];
-    return Object.entries(heatmap).sort(([a], [b]) => a.localeCompare(b));
-  }, [heatmap]);
+    const all = Object.entries(heatmap).sort(([a], [b]) => a.localeCompare(b));
+    if (!onlyProblem) return all;
+    return all.filter(([, seq]) => typeof seq === "string" && (seq.includes("1") || seq.includes("4")));
+  }, [heatmap, onlyProblem]);
 
   const maxSlots = useMemo(() => {
     let m = 576;
@@ -33,10 +38,40 @@ export default function CellHeatmap({
   }, [entries]);
 
   const cellW = BASE_CELL_W * zoom;
-  const rowH = BASE_ROW_H * zoom;
+  const rowH = Math.max(BASE_ROW_H * zoom, onlyProblem ? 8 : BASE_ROW_H * zoom);
   const canvasW = LABEL_W + maxSlots * cellW;
-  const canvasH = HEADER_H + entries.length * rowH;
+  const canvasH = entries.length * rowH;
 
+  // Draw sticky time-axis header
+  useEffect(() => {
+    const hCanvas = headerCanvasRef.current;
+    if (!hCanvas) return;
+    const ctx = hCanvas.getContext("2d");
+    if (!ctx) return;
+
+    ctx.clearRect(0, 0, canvasW, HEADER_H);
+    ctx.fillStyle = "#f8fafc";
+    ctx.fillRect(0, 0, canvasW, HEADER_H);
+    ctx.fillStyle = "#475569";
+    ctx.font = "10px monospace";
+    ctx.fillText("CELL ID", 4, 15);
+
+    for (let s = 0; s < maxSlots; s += 72) {
+      const x = LABEL_W + s * cellW;
+      const hr = Math.floor((s * 5) / 60);
+      const day = Math.floor(hr / 24) + 1;
+      const hh = String(hr % 24).padStart(2, "0");
+      ctx.fillStyle = "#475569";
+      ctx.fillText(`D${day} ${hh}:00`, x + 2, 15);
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, HEADER_H);
+      ctx.stroke();
+    }
+  }, [canvasW, maxSlots, cellW]);
+
+  // Draw heatmap rows
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || entries.length === 0) return;
@@ -47,26 +82,19 @@ export default function CellHeatmap({
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, canvasW, canvasH);
 
-    // Time axis header (every 6 hours = 72 slots)
-    ctx.fillStyle = "#475569";
-    ctx.font = "10px monospace";
+    // Grid lines every 6 hours
+    ctx.strokeStyle = "#e2e8f0";
     for (let s = 0; s < maxSlots; s += 72) {
       const x = LABEL_W + s * cellW;
-      const hr = Math.floor((s * 5) / 60);
-      const day = Math.floor(hr / 24) + 1;
-      const hh = String(hr % 24).padStart(2, "0");
-      ctx.fillText(`D${day} ${hh}:00`, x + 2, 15);
-      ctx.strokeStyle = "#e2e8f0";
       ctx.beginPath();
-      ctx.moveTo(x, HEADER_H);
+      ctx.moveTo(x, 0);
       ctx.lineTo(x, canvasH);
       ctx.stroke();
     }
 
-    // Draw rows
     for (let r = 0; r < entries.length; r++) {
       const [cellId, seq] = entries[r];
-      const y = HEADER_H + r * rowH;
+      const y = r * rowH;
       const isSelected = selectedCell === cellId;
 
       if (isSelected) {
@@ -74,8 +102,7 @@ export default function CellHeatmap({
         ctx.fillRect(0, y, canvasW, rowH);
       }
 
-      // Draw Y-axis label every N rows so it never crowds
-      const labelStep = zoom >= 3 ? 1 : zoom >= 2 ? 4 : 10;
+      const labelStep = onlyProblem || zoom >= 3 ? 1 : zoom >= 2 ? 4 : 10;
       if (r % labelStep === 0 || isSelected) {
         ctx.fillStyle = isSelected ? "#0369a1" : "#475569";
         ctx.font = isSelected ? "bold 10px monospace" : "9px monospace";
@@ -87,10 +114,21 @@ export default function CellHeatmap({
         const code = Number(seq[s]);
         const state = HEATMAP_STATES[code] || HEATMAP_STATES[2];
         ctx.fillStyle = state.color;
-        ctx.fillRect(LABEL_W + s * cellW, y, Math.max(1, cellW), Math.max(1, rowH - (zoom > 1 ? 0.5 : 0)));
+        const isAlert = code === 1 || code === 4;
+        const drawH = isAlert ? Math.max(3, rowH) : Math.max(1, rowH - (zoom > 1 ? 0.5 : 0));
+        ctx.fillRect(LABEL_W + s * cellW, y, Math.max(1, cellW), drawH);
       }
     }
-  }, [entries, maxSlots, cellW, rowH, canvasW, canvasH, zoom, selectedCell]);
+  }, [entries, maxSlots, cellW, rowH, canvasW, canvasH, zoom, selectedCell, onlyProblem]);
+
+  // Scroll to selectedCell when triggered from Incidents or Sleeping Suspects
+  useEffect(() => {
+    if (!selectedCell || !scrollRef.current) return;
+    const idx = entries.findIndex(([cid]) => cid === selectedCell);
+    if (idx === -1) return;
+    const targetTop = Math.max(0, idx * rowH - 120);
+    scrollRef.current.scrollTo({ top: targetTop, behavior: "smooth" });
+  }, [selectedCell, entries, rowH]);
 
   const handleMouseMove = (e) => {
     const canvas = canvasRef.current;
@@ -99,12 +137,12 @@ export default function CellHeatmap({
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
-    const rowIdx = Math.floor((y - HEADER_H) / rowH);
+    const rowIdx = Math.floor(y / rowH);
     const slotIdx = Math.floor((x - LABEL_W) / cellW);
 
     if (rowIdx >= 0 && rowIdx < entries.length && slotIdx >= 0 && slotIdx < maxSlots) {
       const [cellId, seq] = entries[rowIdx];
-      const siteId = cellId.includes("-") ? cellId.rsplit?.("-", 1)?.[0] || cellId.slice(0, cellId.lastIndexOf("-")) : cellId;
+      const siteId = cellId.includes("-") ? cellId.slice(0, cellId.lastIndexOf("-")) : cellId;
       const code = typeof seq === "string" && slotIdx < seq.length ? Number(seq[slotIdx]) : 2;
       const state = HEATMAP_STATES[code] || HEATMAP_STATES[2];
       setHoverInfo({
@@ -125,7 +163,7 @@ export default function CellHeatmap({
     if (!canvas || entries.length === 0) return;
     const rect = canvas.getBoundingClientRect();
     const y = e.clientY - rect.top;
-    const rowIdx = Math.floor((y - HEADER_H) / rowH);
+    const rowIdx = Math.floor(y / rowH);
     if (rowIdx >= 0 && rowIdx < entries.length) {
       const [cellId] = entries[rowIdx];
       onSelectCell?.(cellId === selectedCell ? null : cellId);
@@ -133,7 +171,7 @@ export default function CellHeatmap({
   };
 
   return (
-    <section className="rounded border border-slate-200 bg-white">
+    <section id="map" className="flex h-full flex-col rounded border border-slate-200 bg-white">
       <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-base font-semibold text-slate-900">
@@ -146,7 +184,16 @@ export default function CellHeatmap({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          {/* Legend */}
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100">
+            <input
+              type="checkbox"
+              checked={onlyProblem}
+              onChange={(e) => setOnlyProblem(e.target.checked)}
+              className="rounded border-slate-300"
+            />
+            Only problem cells
+          </label>
+
           <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-700" aria-label="Heatmap state legend">
             {Object.entries(HEATMAP_STATES).map(([code, st]) => (
               <span key={code} className="inline-flex items-center gap-1">
@@ -160,7 +207,6 @@ export default function CellHeatmap({
             ))}
           </div>
 
-          {/* Zoom Controls */}
           <div className="inline-flex items-center gap-1 rounded border border-slate-300 bg-slate-50 p-0.5 text-xs">
             <button
               type="button"
@@ -185,6 +231,7 @@ export default function CellHeatmap({
               type="button"
               onClick={() => {
                 setZoom(1);
+                setOnlyProblem(false);
                 onSelectCell?.(null);
               }}
               aria-label="Reset heatmap zoom and selection"
@@ -196,7 +243,6 @@ export default function CellHeatmap({
         </div>
       </div>
 
-      {/* Hover status bar */}
       <div className="flex min-h-8 items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-1.5 text-xs text-slate-700">
         {hoverInfo ? (
           <div className="flex flex-wrap items-center gap-3">
@@ -220,10 +266,13 @@ export default function CellHeatmap({
 
       {entries.length === 0 ? (
         <div className="p-8 text-center text-sm text-slate-500">
-          No heatmap data available.
+          No heatmap data matches the current filter.
         </div>
       ) : (
-        <div className="max-h-[480px] overflow-auto p-2">
+        <div ref={scrollRef} className="flex-1 min-h-0 overflow-auto">
+          <div className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50">
+            <canvas ref={headerCanvasRef} width={canvasW} height={HEADER_H} />
+          </div>
           <canvas
             ref={canvasRef}
             width={canvasW}

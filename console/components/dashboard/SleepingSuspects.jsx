@@ -2,17 +2,53 @@
 
 import { useMemo, useState } from "react";
 import { Search } from "lucide-react";
-import { formatMB, formatUtcTimestamp } from "@/lib/formatters";
+import { formatUtcTimestamp } from "@/lib/formatters";
 import TrafficComparisonChart from "./TrafficComparisonChart";
 
-export default function SleepingSuspects({ sleeping, selectedCell, onSelectCell }) {
+function formatGB(bytes) {
+  if (typeof bytes !== "number" || Number.isNaN(bytes)) return "—";
+  return `${(bytes / 1_000_000_000).toFixed(3)} GB`;
+}
+
+export default function SleepingSuspects({ sleeping, selectedCell, onSelectCell, globalSearch = "" }) {
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState("duration");
 
-  const filtered = useMemo(() => {
+  const mergedByCell = useMemo(() => {
     if (!Array.isArray(sleeping)) return [];
-    const q = search.trim().toLowerCase();
-    return sleeping
+    const map = new Map();
+    for (const s of sleeping) {
+      const existing = map.get(s.cell_id);
+      if (!existing) {
+        map.set(s.cell_id, {
+          cell_id: s.cell_id,
+          site_id: s.site_id,
+          windows: [{ start: s.start, end: s.end, duration_minutes: s.duration_minutes }],
+          duration_minutes: s.duration_minutes ?? 0,
+          day1_volume: s.day1_volume ?? 0,
+          day2_volume: s.day2_volume ?? 0,
+          day1_series: [...(s.day1_series || [])],
+          day2_series: [...(s.day2_series || [])],
+        });
+      } else {
+        existing.windows.push({ start: s.start, end: s.end, duration_minutes: s.duration_minutes });
+        existing.duration_minutes += s.duration_minutes ?? 0;
+        existing.day1_volume += s.day1_volume ?? 0;
+        existing.day2_volume += s.day2_volume ?? 0;
+        existing.day1_series.push(...(s.day1_series || []));
+        existing.day2_series.push(...(s.day2_series || []));
+      }
+    }
+    return Array.from(map.values()).map((item) => ({
+      ...item,
+      traffic_ratio: item.day1_volume > 0 ? item.day2_volume / item.day1_volume : 0,
+      low_confidence: item.duration_minutes <= 30 || item.day1_volume < 50_000_000,
+    }));
+  }, [sleeping]);
+
+  const filtered = useMemo(() => {
+    const q = (search || globalSearch).trim().toLowerCase();
+    return mergedByCell
       .filter((s) => {
         if (!q) return true;
         return (
@@ -26,17 +62,17 @@ export default function SleepingSuspects({ sleeping, selectedCell, onSelectCell 
         }
         return (b.duration_minutes ?? 0) - (a.duration_minutes ?? 0);
       });
-  }, [sleeping, search, sortBy]);
+  }, [mergedByCell, search, globalSearch, sortBy]);
 
   return (
-    <section className="rounded border border-slate-200 bg-white">
-      <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+    <section id="sleeping" className="flex h-full flex-col rounded-[12px] border border-[#e6e3dc] bg-white">
+      <div className="flex flex-col gap-3 border-b border-[#e6e3dc] px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-base font-semibold text-slate-900">
-            Sleeping-Cell Suspects
+          <h2 className="font-serif-editorial text-lg font-normal text-[#1f2430]">
+            Sleeping-cell suspects
           </h2>
-          <p className="text-xs text-slate-500">
-            {filtered.length} qualifying sequences (Day 2 &lt; 5% of Day 1 for ≥ 30 min)
+          <p className="text-xs text-[#6b7180]">
+            {filtered.length} suspect cells (Day 2 &lt; 5% of Day 1 for ≥ 30 min)
           </p>
         </div>
 
@@ -70,13 +106,13 @@ export default function SleepingSuspects({ sleeping, selectedCell, onSelectCell 
           No sleeping-cell suspects detected.
         </div>
       ) : (
-        <div className="grid gap-4 p-4 md:grid-cols-2 lg:grid-cols-3">
-          {filtered.map((s, idx) => {
+        <div className="grid flex-1 min-h-0 gap-4 overflow-auto p-4 md:grid-cols-2 lg:grid-cols-3">
+          {filtered.map((s) => {
             const reductionPct = ((1 - (s.traffic_ratio ?? 0)) * 100).toFixed(1);
             const isSelected = selectedCell === s.cell_id;
             return (
               <div
-                key={`${s.cell_id}-${s.start}-${idx}`}
+                key={s.cell_id}
                 onClick={() => onSelectCell?.(s.cell_id)}
                 tabIndex={0}
                 onKeyDown={(e) => {
@@ -96,28 +132,41 @@ export default function SleepingSuspects({ sleeping, selectedCell, onSelectCell 
                     <div className="font-mono text-sm font-semibold text-slate-900">
                       {s.cell_id}
                     </div>
-                    <div className="text-xs text-slate-500">Site {s.site_id}</div>
+                    <div className="text-xs text-slate-500">
+                      Site {s.site_id} · {s.windows.length} {s.windows.length === 1 ? "window" : "windows"}
+                    </div>
                   </div>
-                  <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-inset ring-amber-200">
-                    -{reductionPct}% traffic
-                  </span>
+                  <div className="flex flex-col items-end gap-1">
+                    <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-inset ring-amber-200">
+                      -{reductionPct}% traffic
+                    </span>
+                    {s.low_confidence && (
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                        Low confidence
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-slate-600">
                   <div>
-                    <span className="font-medium text-slate-700">Duration:</span>{" "}
+                    <span className="font-medium text-slate-700">Total Duration:</span>{" "}
                     {s.duration_minutes}m
                   </div>
                   <div>
                     <span className="font-medium text-slate-700">Day 1:</span>{" "}
-                    {formatMB(s.day1_volume)}
+                    {formatGB(s.day1_volume)}
                   </div>
-                  <div className="col-span-2 font-mono text-[11px] text-slate-500">
-                    {formatUtcTimestamp(s.start)} → {formatUtcTimestamp(s.end)}
+                  <div className="col-span-2 space-y-0.5 font-mono text-[11px] text-slate-500">
+                    {s.windows.map((w, i) => (
+                      <div key={i}>
+                        {formatUtcTimestamp(w.start)} → {formatUtcTimestamp(w.end)}
+                      </div>
+                    ))}
                   </div>
                   <div>
                     <span className="font-medium text-slate-700">Day 2:</span>{" "}
-                    {formatMB(s.day2_volume)}
+                    {formatGB(s.day2_volume)}
                   </div>
                 </div>
 

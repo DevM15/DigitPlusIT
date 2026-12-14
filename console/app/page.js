@@ -14,6 +14,8 @@ export default function ConsolePage() {
   const [errors, setErrors] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedCell, setSelectedCell] = useState(null);
+  const [activeTab, setActiveTab] = useState("heatmap");
+  const [globalSearch, setGlobalSearch] = useState("");
 
   const fetchAll = useCallback(async () => {
     setLoading(true);
@@ -36,48 +38,98 @@ export default function ConsolePage() {
     };
   }, []);
 
+  const handleSelectCellAndShowMap = useCallback((cellId) => {
+    setSelectedCell(cellId);
+    if (cellId) setActiveTab("heatmap");
+  }, []);
+
+  const tabs = [
+    { id: "heatmap", label: "All cells over time" },
+    { id: "incidents", label: `Incidents (${data.incidents?.length ?? 0})` },
+    { id: "sleeping", label: `Sleeping-cell suspects (${data.summary?.sleeping_suspects ?? 0})` },
+  ];
+
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900">
+    <div className="flex h-screen flex-col overflow-hidden bg-[#f7f6f2] text-[#1f2430]">
       <DashboardHeader
         summary={data.summary}
+        incidents={data.incidents}
+        sleeping={data.sleeping}
+        globalSearch={globalSearch}
+        onGlobalSearchChange={setGlobalSearch}
         onRefresh={fetchAll}
         loading={loading}
       />
 
-      <main className="mx-auto max-w-[1440px] space-y-5 p-4 sm:p-6">
+      <main className="mx-auto flex w-full max-w-[1320px] flex-1 min-h-0 flex-col gap-3 p-3 sm:px-6 sm:py-4">
         {errors.length > 0 && (
           <div
             role="alert"
-            className="flex items-start gap-2.5 rounded border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800"
+            className="flex shrink-0 items-start gap-2.5 rounded-lg border border-[#d92d20]/30 bg-red-50 px-4 py-2 text-xs text-[#d92d20]"
           >
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <div>
-              <div className="font-semibold">Failed to load one or more data files:</div>
-              <ul className="mt-1 list-disc pl-4">
-                {errors.map((err) => (
-                  <li key={err}>{err}</li>
-                ))}
-              </ul>
+              <span className="font-semibold">Data load error:</span> {errors.join("; ")}
             </div>
           </div>
         )}
 
-        <SummaryCards summary={data.summary} />
+        <div className="shrink-0">
+          <SummaryCards summary={data.summary} />
+        </div>
 
-        <CellHeatmap
-          heatmap={data.heatmap}
-          datasetStart={data.summary?.dataset_start}
-          selectedCell={selectedCell}
-          onSelectCell={setSelectedCell}
-        />
+        <div
+          role="tablist"
+          aria-label="Console views"
+          className="flex shrink-0 items-center gap-1 self-start rounded-full border border-[#e6e3dc] bg-white p-1"
+        >
+          {tabs.map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setActiveTab(tab.id)}
+                className={`rounded-full px-3.5 py-1 text-xs font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-[#2f4b7c] ${
+                  isActive
+                    ? "bg-[#2f4b7c] text-white"
+                    : "text-[#6b7180] hover:bg-[#f7f6f2] hover:text-[#1f2430]"
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
 
-        <IncidentTable incidents={data.incidents} />
-
-        <SleepingSuspects
-          sleeping={data.sleeping}
-          selectedCell={selectedCell}
-          onSelectCell={setSelectedCell}
-        />
+        <div className="flex-1 min-h-0 overflow-hidden" role="tabpanel">
+          {activeTab === "heatmap" && (
+            <CellHeatmap
+              heatmap={data.heatmap}
+              datasetStart={data.summary?.dataset_start}
+              selectedCell={selectedCell}
+              onSelectCell={setSelectedCell}
+              globalSearch={globalSearch}
+            />
+          )}
+          {activeTab === "incidents" && (
+            <IncidentTable
+              incidents={data.incidents}
+              onSelectCell={handleSelectCellAndShowMap}
+              globalSearch={globalSearch}
+            />
+          )}
+          {activeTab === "sleeping" && (
+            <SleepingSuspects
+              sleeping={data.sleeping}
+              selectedCell={selectedCell}
+              onSelectCell={handleSelectCellAndShowMap}
+              globalSearch={globalSearch}
+            />
+          )}
+        </div>
       </main>
     </div>
   );

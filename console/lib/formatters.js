@@ -5,6 +5,21 @@ export function formatUtcTimestamp(iso) {
   return d.toISOString().replace("T", " ").slice(0, 16) + " UTC";
 }
 
+export function formatIstTimestamp(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return (
+    d.toLocaleString("en-GB", {
+      timeZone: "Asia/Kolkata",
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    }) + " IST"
+  );
+}
+
 export function formatDurationMinutes(startIso, endIso) {
   const s = new Date(startIso);
   const e = new Date(endIso);
