@@ -183,12 +183,119 @@ def build_state(data_dir: Path) -> int:
     return 0 if passed else 1
 
 
+def apply_late_data(data_dir: Path, late_csv: Path) -> int:
+    """Stream late CSV and apply R1 conditional upserts to data/state.db in a single transaction."""
+    state_db = data_dir / "state.db"
+    if not state_db.exists():
+        print(f"Error: State database not found at {state_db}. Run --build-state first.")
+        return 1
+    if not late_csv.exists():
+        print(f"Error: Late input file not found at {late_csv}.")
+        return 1
+
+    rows_read = 0
+    valid_rows = 0
+    added = 0
+    replaced = 0
+    ignored = 0
+    invalid = 0
+    rows_before = 0
+    rows_after = 0
+    dup_pass = False
+    r1_pass = False
+    tx_status = "ROLLED BACK"
+
+    conn = sqlite3.connect(str(state_db))
+    try:
+        rows_before = conn.execute("SELECT COUNT(*) FROM readings;").fetchone()[0]
+        conn.execute("BEGIN;")
+
+        with open(late_csv, mode="r", newline="", encoding="utf-8") as f:
+            for row_num, row in enumerate(csv.DictReader(f), start=2):
+                rows_read += 1
+                parsed = _parse_row(row)
+                if parsed is None:
+                    invalid += 1
+                    print(f"Invalid row at line {row_num}: {row}")
+                    continue
+
+                valid_rows += 1
+                cell_id, site_id, ts_iso, ingest_seq, dl_bytes, avail_sec, prb_util = parsed
+                existing = conn.execute(
+                    "SELECT ingest_seq FROM readings WHERE cell_id = ? AND ts = ?;",
+                    (cell_id, ts_iso),
+                ).fetchone()
+
+                if existing is None:
+                    added += 1
+                    conn.execute(
+                        UPSERT_SQL,
+                        (cell_id, site_id, ts_iso, ingest_seq, dl_bytes, avail_sec, prb_util),
+                    )
+                elif ingest_seq > existing[0]:
+                    replaced += 1
+                    conn.execute(
+                        UPSERT_SQL,
+                        (cell_id, site_id, ts_iso, ingest_seq, dl_bytes, avail_sec, prb_util),
+                    )
+                else:
+                    ignored += 1
+
+        dup_keys = conn.execute(
+            "SELECT COUNT(*) FROM (SELECT 1 FROM readings GROUP BY cell_id, ts HAVING COUNT(*) > 1);"
+        ).fetchone()[0]
+        dup_pass = dup_keys == 0
+        r1_pass = (added + replaced + ignored) == valid_rows
+        rows_after = conn.execute("SELECT COUNT(*) FROM readings;").fetchone()[0]
+
+        if dup_pass and r1_pass:
+            conn.commit()
+            tx_status = "COMMITTED"
+        else:
+            conn.rollback()
+            tx_status = "ROLLED BACK"
+    except Exception as exc:
+        conn.rollback()
+        tx_status = "ROLLED BACK"
+        print(f"Error applying late data: {exc}")
+        return 1
+    finally:
+        conn.close()
+
+    print("LATE DATA APPLICATION")
+    print("---------------------")
+    print(f"State database:       {state_db}")
+    print(f"Late input:            {late_csv}")
+    print()
+    print(f"Rows read:             {rows_read}")
+    print(f"Valid rows:            {valid_rows}")
+    print(f"Added:                 {added}")
+    print(f"Replaced:              {replaced}")
+    print(f"Ignored:               {ignored}")
+    print(f"Invalid:               {invalid}")
+    print()
+    print(f"Rows before:           {rows_before}")
+    print(f"Rows after:            {rows_after}")
+    print()
+    print(f"Duplicate key check:   {'PASS' if dup_pass else 'FAIL'}")
+    print(f"R1 validation:         {'PASS' if r1_pass else 'FAIL'}")
+    print(f"Transaction:           {tx_status}")
+
+    return 0 if (dup_pass and r1_pass) else 1
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Persistent SQLite state manager.")
     parser.add_argument(
         "--build-state",
         action="store_true",
         help="Build data/state.db from data/kpi_5min.csv.",
+    )
+    parser.add_argument(
+        "--apply",
+        type=Path,
+        default=None,
+        help="Apply a late KPI CSV file to data/state.db.",
     )
     parser.add_argument(
         "--data",
@@ -203,7 +310,9 @@ def main(argv=None) -> int:
     args = parse_args(argv)
     if args.build_state:
         return build_state(args.data)
-    print("No action specified. Use --build-state.")
+    if args.apply is not None:
+        return apply_late_data(args.data, args.apply)
+    print("No action specified. Use --build-state or --apply <csv>.")
     return 1
 
 
