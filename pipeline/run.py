@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Dict
 
 from pipeline.config import BYTES_PER_GB, DEFAULT_WORKERS, QUEUE_MAXSIZE
+from pipeline.detect import detect_and_export_incidents
 from pipeline.reader import stream_kpi_csv
 from pipeline.worker import worker_main
 
@@ -114,6 +115,12 @@ def run_pipeline(data_dir: Path, workers: int) -> Dict[str, object]:
     mean_prb = prb_sum / prb_count if prb_count else 0.0
     rows_per_sec = rows_read / elapsed if elapsed > 0 else 0.0
 
+    streak_count, incidents = detect_and_export_incidents(
+        cell_readings=cell_readings,
+        maintenance_csv=data_dir / "maintenance.csv",
+        output_path=Path("console/public/data/incidents.json"),
+    )
+
     return {
         "workers": workers,
         "rows_read": rows_read,
@@ -128,6 +135,8 @@ def run_pipeline(data_dir: Path, workers: int) -> Dict[str, object]:
         "elapsed": elapsed,
         "rows_per_sec": rows_per_sec,
         "cell_readings": cell_readings,
+        "streak_count": streak_count,
+        "incidents": incidents,
     }
 
 
